@@ -7,13 +7,57 @@
         var LEGACY = 'user-theme';
         var KEY_MODE = 'user-theme-mode';
         var KEY_COLOR = 'user-theme-color';
+        var KEY_CUSTOM = 'user-theme-custom';
         var MODES = ['light', 'dark', 'oled'];
-        var COLORS = ['blue', 'green', 'teal', 'orange', 'red', 'pink', 'violet', 'yellow', 'lime', 'cyan', 'indigo', 'magenta', 'brown', 'olive', 'slate', 'mono'];
+        var COLORS = ['blue', 'green', 'teal', 'orange', 'red', 'pink', 'violet', 'yellow', 'lime', 'cyan', 'indigo', 'magenta', 'brown', 'olive', 'slate', 'mono', 'custom'];
         var MIGRATE = {
             light: ['light', 'blue'], dark: ['dark', 'blue'], oled: ['oled', 'violet'],
             phosphor: ['dark', 'green'], mono: ['light', 'mono'], ember: ['dark', 'orange'],
             crimson: ['dark', 'red'], mist: ['light', 'mono'], lagoon: ['dark', 'teal']
         };
+        /* ---- aksen custom (v15): turunkan aturan CSS dari hex pilihan ----
+           Duplikasi rumus terhadap modul wheel di script utama DISENGAJA:
+           blok ini harus mandiri dan berjalan sebelum paint pertama (anti-FOUC). */
+        function hslToRgbParts(h, s, l) {
+            var c = (1 - Math.abs(2 * l - 1)) * s;
+            var hp = h / 60;
+            var x = c * (1 - Math.abs(hp % 2 - 1));
+            var r = 0, g = 0, b = 0;
+            if (hp < 1) { r = c; g = x; } else if (hp < 2) { r = x; g = c; }
+            else if (hp < 3) { g = c; b = x; } else if (hp < 4) { g = x; b = c; }
+            else if (hp < 5) { r = x; b = c; } else { r = c; b = x; }
+            var m = l - c / 2;
+            return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+        }
+        function rgbToHslParts(r, g, b) {
+            r /= 255; g /= 255; b /= 255;
+            var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+            var l = (mx + mn) / 2;
+            if (mx === mn) return [0, 0, l];
+            var d = mx - mn;
+            var s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+            var h;
+            if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+            else if (mx === g) h = (b - r) / d + 2;
+            else h = (r - g) / d + 4;
+            return [h * 60, s, l];
+        }
+        function toHex2(n) { var t = n.toString(16); return t.length < 2 ? '0' + t : t; }
+        function customAccentRules(hex) {
+            var c = hex.replace('#', '');
+            var rgb = [parseInt(c.slice(0, 2), 16), parseInt(c.slice(2, 4), 16), parseInt(c.slice(4, 6), 16)];
+            var hsl = rgbToHslParts(rgb[0], rgb[1], rgb[2]);
+            var h = Math.round(hsl[0]) % 360;
+            var s = Math.round(hsl[1] * 100) / 100;
+            var light = hslToRgbParts(h, s, 0.42);
+            var dark = hslToRgbParts(h, s, 0.68);
+            var onDark = hslToRgbParts(h, s, 0.08);
+            return '[data-accent="custom"][data-mode="light"]{--accent:#' + toHex2(light[0]) + toHex2(light[1]) + toHex2(light[2])
+                + ';--accent-rgb:' + light.join(',') + ';--on-accent:#fff;--on-accent-rgb:255,255,255}'
+                + '[data-accent="custom"][data-mode="dark"],[data-accent="custom"][data-mode="oled"]{--accent:#' + toHex2(dark[0]) + toHex2(dark[1]) + toHex2(dark[2])
+                + ';--accent-rgb:' + dark.join(',') + ';--on-accent:#' + toHex2(onDark[0]) + toHex2(onDark[1]) + toHex2(onDark[2])
+                + ';--on-accent-rgb:' + onDark.join(',') + '}';
+        }
         var mode = null, color = null;
         try {
             mode = localStorage.getItem(KEY_MODE);
@@ -27,6 +71,19 @@
             mode = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
         }
         if (COLORS.indexOf(color) < 0) color = 'blue';
+        var customHex = null;
+        if (color === 'custom') {
+            try { customHex = localStorage.getItem(KEY_CUSTOM); } catch (e) { /* storage bisa diblokir */ }
+            if (!/^#[0-9a-f]{6}$/i.test(customHex || '')) color = 'blue';   // hex custom rusak -> fallback preset
+        }
+        if (color === 'custom' && customHex) {
+            // tag diletakkan di <head> sebelum <style> utama terparse - aman: selector
+            // [data-accent="custom"] tidak bertabrakan dengan aturan preset apa pun
+            var st = document.createElement('style');
+            st.id = 'custom-accent-style';
+            st.textContent = customAccentRules(customHex);
+            document.head.appendChild(st);
+        }
         var root = document.documentElement;
         root.setAttribute('data-mode', mode);
         root.setAttribute('data-accent', color);
@@ -208,6 +265,56 @@
             border-color: var(--accent);
             color: var(--on-accent);
         }
+
+        /* baris toggle pengaturan (mis. tab lirik) — satu baris flex
+           label kiri + saklar kanan, seirama gaya switcher tema di atas */
+        .setting-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px solid var(--border);
+            font-family: var(--font-mono);
+            font-size: 10px;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-sub);
+            transition: color 0.35s ease, border-color 0.35s ease;
+        }
+        .toggle-switch {
+            position: relative;
+            width: 38px;
+            height: 20px;
+            padding: 0;
+            flex: none;
+            background: transparent;
+            border: 1px solid var(--border);
+            border-radius: 2px;
+            cursor: pointer;
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+        }
+        .toggle-switch::after {
+            content: '';
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 1px;
+            background-color: var(--text-sub);
+            transition: transform 0.2s ease, background-color 0.2s ease;
+        }
+        .toggle-switch[aria-checked="true"] {
+            background-color: var(--accent);
+            border-color: var(--accent);
+        }
+        .toggle-switch[aria-checked="true"]::after {
+            transform: translateX(18px);
+            background-color: var(--on-accent);
+        }
+        .toggle-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
         /* label seksi bernomor indeks */
         .section-label {
@@ -498,11 +605,20 @@
         .playlist-tabs { display: flex; border-bottom: 1px solid var(--border); transition: border-color 0.35s ease; }
         .playlist-tab {
             flex: 1;
+            /* label SELALU satu baris — tinggi bar tab tidak pernah berubah
+               saat tab lyrics muncul/hilang (lebar per-tab menyusut dari 1/3
+               ke 1/4 baris). nowrap + min-width:0 + overflow:hidden membuat
+               tab bisa menyusut di bawah lebar teksnya dan kelebihannya
+               dipotong dengan ellipsis, BUKAN wrap ke baris kedua. */
+            white-space: nowrap;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
             background: transparent;
             border: none;
             border-bottom: 2px solid transparent;
             margin-bottom: -1px;
-            padding: 10px 12px;
+            padding: 10px 8px;
             color: var(--text-sub);
             font-family: var(--font-mono);
             font-size: 10px;
@@ -516,8 +632,26 @@
         .playlist-tab.active { color: var(--text-main); border-bottom-color: var(--accent); }
         .playlist-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+        /* transisi muncul/hilang tombol tab lyrics (saat saklar di settings
+           dibalik). Tab pemakai flex:1 (lebar dibagi rata) -> yang dianimasikan
+           adalah flex-grow + padding horizontal supaya TAB LAIN ikut
+           menyusut/mengembang mulus per-frame, bukan melompat redistribusi.
+           (nowrap/overflow/min-width kini di kelas dasar .playlist-tab —
+           tinggi bar tetap selama animasi.) */
+        .playlist-tab.tab-conceal { pointer-events: none; }
+        .playlist-tab.tab-reveal { animation: tab-reveal 0.3s ease both; }
+        .playlist-tab.tab-conceal { animation: tab-conceal 0.3s ease both; }
+        @keyframes tab-reveal {
+            from { flex-grow: 0; opacity: 0; padding-left: 0; padding-right: 0; transform: translateY(4px); }
+            to   { flex-grow: 1; opacity: 1; padding-left: 8px; padding-right: 8px; transform: translateY(0); }
+        }
+        @keyframes tab-conceal {
+            from { flex-grow: 1; opacity: 1; padding-left: 8px; padding-right: 8px; transform: translateY(0); }
+            to   { flex-grow: 0; opacity: 0; padding-left: 0; padding-right: 0; transform: translateY(4px); }
+        }
+
         /* toolbar aksi */
-        .playlist-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+        .playlist-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; animation: item-enter 0.25s ease both; }
         .action-btn {
             background: transparent;
             color: var(--text-sub);
@@ -545,7 +679,9 @@
             transition: color 0.35s ease;
         }
 
-        /* daftar lagu */
+        /* daftar lagu — item-enter juga di UL-nya: animasi berjalan ulang
+           setiap kali tab dibuka (display:none -> tampil), bukan hanya saat
+           item baru dirender; toolbar ikut seirama */
         .playlist {
             list-style: none;
             padding: 0;
@@ -555,6 +691,7 @@
             scroll-behavior: smooth;
             scrollbar-width: thin;
             scrollbar-color: var(--border) transparent;
+            animation: item-enter 0.25s ease both;
         }
         .playlist::-webkit-scrollbar { width: 4px; }
         .playlist::-webkit-scrollbar-track { background: transparent; }
@@ -758,6 +895,151 @@
                 scroll-behavior: auto !important;
             }
         }
+
+        /* ---------- panel lirik (tab "lyrics") — sumber: lrclib.net ---------- */
+        .lyrics-panel { padding: 18px 4px 6px; animation: item-enter 0.25s ease both; }
+        .lyrics-head {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 8px; margin-bottom: 10px;
+        }
+        .lyrics-meta {
+            font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.03em;
+            color: var(--text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .lyrics-offset { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+        .lyrics-offset-btn {
+            font-family: var(--font-mono); font-size: 0.8rem; line-height: 1;
+            width: 22px; height: 22px; padding: 0; cursor: pointer;
+            color: var(--text-sub); background: var(--bg-item);
+            border: 1px solid var(--border); border-radius: 4px;
+            transition: color 0.2s ease, border-color 0.2s ease;
+        }
+        .lyrics-offset-btn:hover { color: var(--accent); border-color: var(--accent); }
+        .lyrics-offset-val {
+            font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-sub);
+            min-width: 38px; text-align: center;
+        }
+        .lyrics-status, .lyrics-retry {
+            display: block; width: 100%; margin: 4px 0;
+            font-family: var(--font-mono); font-size: 0.75rem;
+            text-align: center; color: var(--text-sub);
+        }
+        .lyrics-retry {
+            cursor: pointer; padding: 6px 10px; border-radius: 4px;
+            background: var(--bg-item); border: 1px solid var(--border);
+            transition: color 0.2s ease, border-color 0.2s ease;
+        }
+        .lyrics-retry:hover { color: var(--accent); border-color: var(--accent); }
+        .lyrics-lines {
+            max-height: 300px; overflow-y: auto; scroll-behavior: smooth;
+            scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+            padding: 4px 6px; text-align: center;
+        }
+        .lyrics-line {
+            padding: 5px 8px; font-size: 0.92rem; line-height: 1.5;
+            color: var(--text-sub); cursor: pointer; border-radius: 4px;
+            transition: color 0.25s ease, transform 0.25s ease;
+        }
+        .lyrics-line:hover { color: var(--text-main); }
+        .lyrics-line.lyric-active { color: var(--accent); font-weight: 600; transform: scale(1.03); }
+        .lyrics-line.lyric-plain, .lyrics-line.lyric-blank { cursor: default; }
+        .lyrics-line.lyric-plain:hover { color: var(--text-sub); }
+
+        /* ---------- v10: pemilih kandidat lirik (LRCLIB, pilihan user) ---------- */
+        .lyrics-choices { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
+        .lyrics-choice {
+            display: block; width: 100%;
+            font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.03em;
+            text-align: left; cursor: pointer;
+            color: var(--text-sub); background: var(--bg-item);
+            border: 1px solid var(--border); border-radius: 4px;
+            padding: 7px 10px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            transition: color 0.2s ease, border-color 0.2s ease;
+        }
+        .lyrics-choice:hover { color: var(--accent); border-color: var(--accent); }
+        .lyrics-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        /* =====================================================
+           v15 - CUSTOM COLOR WHEEL [BETA] + BADGE nightly
+           (tambahan; aturan lama tak tersentuh)
+           ===================================================== */
+        /* badge "nightly" di samping judul: pita stabilo aksen tema */
+        .title-cluster { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px; }
+        .nightly-badge {
+            display: inline-block;
+            font-family: var(--font-mono);
+            font-size: 10px;
+            letter-spacing: 0.08em;
+            line-height: 1.5;
+            padding: 2px 7px;
+            border-radius: 2px;
+            background-color: var(--accent);
+            color: var(--on-accent);
+            transform: rotate(-2deg);
+            transform-origin: left center;
+            white-space: nowrap;
+            transition: background-color 0.35s ease, color 0.35s ease;
+        }
+        /* baris custom di settings: tanda [BETA] di samping tombol */
+        .beta-tag {
+            align-self: center;
+            font-family: var(--font-mono);
+            font-size: 9px;
+            letter-spacing: 0.09em;
+            color: var(--text-sub);
+            transition: color 0.35s ease;
+        }
+        /* panel roda warna */
+        .wheel-panel {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 14px;
+            padding: 14px 2px 2px;
+            animation: item-enter 0.25s ease both;
+        }
+        #wheel-canvas {
+            display: block;
+            width: 160px;
+            height: 160px;
+            border: 1px solid var(--border);
+            border-radius: 50%;
+            cursor: crosshair;
+            touch-action: none;
+            transition: border-color 0.35s ease;
+        }
+        #wheel-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        .wheel-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+        .wheel-swatch {
+            width: 26px;
+            height: 26px;
+            border: 1px solid var(--border);
+            border-radius: 2px;
+            background-color: #58a6ff;
+            transition: border-color 0.35s ease;
+        }
+        .wheel-hex {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            letter-spacing: 0.03em;
+            color: var(--text-main);
+            transition: color 0.35s ease;
+        }
+        .wheel-hint {
+            font-family: var(--font-mono);
+            font-size: 0.62rem;
+            letter-spacing: 0.03em;
+            line-height: 1.5;
+            color: var(--text-sub);
+            max-width: 130px;
+            transition: color 0.35s ease;
+        }
+        /* seretan roda: pembaruan instan tanpa transisi 0.35 s (pola .theme-lerp) */
+        .wheel-live *, .wheel-live *::before, .wheel-live *::after { transition: none !important; }
+        @media (max-width: 480px) {
+            #wheel-canvas { width: 140px; height: 140px; }
+            .nightly-badge { font-size: 9px; }
+        }
     </style>
 </head>
 <body>
@@ -771,7 +1053,10 @@
     </div>
 
     <header class="head-row">
-        <h2>HANTABIRUSSSS</h2>
+        <div class="title-cluster">
+            <h2>HANTABIRUSSSS</h2>
+            <span class="nightly-badge">nightly v15</span>
+        </div>
     </header>
 
     <div class="section-label" aria-hidden="true"><span class="idx">01</span><span>signal</span></div>
@@ -785,7 +1070,7 @@
     <div class="now-playing" id="now-playing">searchign song...</div>
     <div class="now-playing-artist" id="now-playing-artist"></div>
 
-    <audio id="audio-player" class="hidden-audio" crossorigin="anonymous" preload="metadata"></audio>
+    <audio id="audio-player" class="hidden-audio" crossorigin="anonymous" preload="auto"></audio>
 
     <div class="custom-player" role="region" aria-label="Audio player">
         <div class="player-main-controls">
@@ -836,6 +1121,7 @@
         <button class="playlist-tab active" data-tab="playlist" role="tab" aria-selected="true">playlist · <span id="playlist-count">0</span></button>
         <button class="playlist-tab" data-tab="library" role="tab" aria-selected="false">library · <span id="library-count">0</span></button>
         <button class="playlist-tab" data-tab="settings" role="tab" aria-selected="false">settings</button>
+        <button class="playlist-tab hidden" data-tab="lyrics" role="tab" aria-selected="false">lyrics</button>
     </div>
 
     <div class="playlist-toolbar" id="playlist-toolbar">
@@ -876,7 +1162,38 @@
                 <button type="button" class="theme-btn" data-set-color="slate" aria-pressed="false">slate</button>
                 <button type="button" class="theme-btn" data-set-color="mono" aria-pressed="false">mono</button>
             </div>
+            <span aria-hidden="true">custom:</span>
+            <div class="theme-switch" id="custom-switch">
+                <button type="button" class="theme-btn" data-set-color="custom" id="custom-color-btn" aria-pressed="false">color wheel</button>
+                <span class="beta-tag" aria-hidden="true">[BETA]</span>
+            </div>
         </div>
+        <div class="wheel-panel hidden" id="wheel-panel">
+            <canvas id="wheel-canvas" width="320" height="320" tabindex="0" role="slider" aria-label="custom accent color wheel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext=""></canvas>
+            <div class="wheel-side">
+                <span class="wheel-swatch" id="wheel-swatch" aria-hidden="true"></span>
+                <span class="wheel-hex" id="wheel-hex">#58a6ff</span>
+                <span class="wheel-hint">drag to pick, arrows fine-tune</span>
+            </div>
+        </div>
+        <div class="setting-row">
+            <span aria-hidden="true">lyrics tab:</span>
+            <button type="button" class="toggle-switch" id="lyrics-toggle" role="switch" aria-checked="false" aria-label="show lyrics tab"></button>
+        </div>
+    </div>
+    <div class="lyrics-panel hidden" id="lyrics-panel">
+        <div class="lyrics-head">
+            <span class="lyrics-meta" id="lyrics-meta">—</span>
+            <span class="lyrics-offset">
+                <button type="button" class="lyrics-offset-btn" id="lyrics-offset-minus" aria-label="Shift lyrics back 0.5 seconds">−</button>
+                <span class="lyrics-offset-val" id="lyrics-offset-val">0.0s</span>
+                <button type="button" class="lyrics-offset-btn" id="lyrics-offset-plus" aria-label="Shift lyrics forward 0.5 seconds">+</button>
+            </span>
+        </div>
+        <div class="lyrics-status" id="lyrics-status">lyrics will appear when a song plays.</div>
+        <button type="button" class="lyrics-retry hidden" id="lyrics-retry">search again</button>
+        <div class="lyrics-choices hidden" id="lyrics-choices"></div>
+        <div class="lyrics-lines" id="lyrics-lines"></div>
     </div>
 </div>
 
@@ -967,6 +1284,43 @@
     let bandRanges = null;             // peta band log: [[start,end], ...]
     let vizMode = 'bars';              // 'bars' | 'wave' | 'both'
     const VIZ_MODES = ['bars', 'wave', 'both'];
+
+    /* ---- silang-fade antar-lapisan bars/wave saat mode visualizer berganti
+       Per-LAPISAN (bukan per-mode): bars dan wave digambar dengan alpha
+       masing-masing yang meluruh/menuju 0/1 berbasis timestamp (easeOutCubic,
+       kembar timing blend tema). Lapisan yang ada di mode LAMA maupun BARU
+       tetap alpha 1 (tidak ada dip di tengah). Klik beruntun: pergantian
+       baru memulai dari alpha TERKINI -> tidak pernah melompat. */
+    const VIZ_LAYER_BLEND_MS = 400;
+    const vizLayerAlpha = { bars: 1, wave: 0 };   // mulai: mode bars
+    const vizLayerFrom = { bars: 1, wave: 0 };
+    const vizLayerTarget = { bars: 1, wave: 0 };
+    let vizLayerBlendStart = 0;
+
+    function vizModeHasBars(m) { return m === 'bars' || m === 'both'; }
+    function vizModeHasWave(m) { return m === 'wave' || m === 'both'; }
+    function setVizMode(mode) {
+        if (mode === vizMode) return;
+        vizMode = mode;
+        vizLayerFrom.bars = vizLayerAlpha.bars;      // mulai dari alpha terkini
+        vizLayerFrom.wave = vizLayerAlpha.wave;
+        vizLayerTarget.bars = vizModeHasBars(vizMode) ? 1 : 0;
+        vizLayerTarget.wave = vizModeHasWave(vizMode) ? 1 : 0;
+        vizLayerBlendStart = performance.now();
+    }
+    function stepVizLayerBlend(nowMs) {
+        if (vizReducedMotion.matches) {   // gerak minimal: langsung, tanpa fade
+            vizLayerAlpha.bars = vizLayerTarget.bars;
+            vizLayerAlpha.wave = vizLayerTarget.wave;
+            return;
+        }
+        const t = Math.min(1, (nowMs - vizLayerBlendStart) / VIZ_LAYER_BLEND_MS);
+        if (t <= 0) return;
+        const e = 1 - Math.pow(1 - t, 3);   // easeOutCubic
+        vizLayerAlpha.bars = vizLayerFrom.bars + (vizLayerTarget.bars - vizLayerFrom.bars) * e;
+        vizLayerAlpha.wave = vizLayerFrom.wave + (vizLayerTarget.wave - vizLayerFrom.wave) * e;
+    }
+
     const VIZ_BAND_COUNT = 52;
     const VIZ_FMIN = 34;               // Hz
     const VIZ_FMAX = 16000;            // Hz
@@ -1151,15 +1505,22 @@
 
         const playing = analyser && !audioPlayer.paused && !audioPlayer.ended;
         const reduced = vizReducedMotion.matches;
-        const drawBars = (vizMode === 'bars' || vizMode === 'both') && bandRanges;
-        const drawWave = (vizMode === 'wave' || vizMode === 'both');
+
+        // alpha lapisan hasil silang-fade — gerbang pembaruan state DAN
+        // intensitas gambar tiap lapisan (lapisan yang sedang memudar tetap
+        // diperbarui agar tidak membeku di tengah transisi)
+        stepVizLayerBlend(nowMs);
+        const aBars = vizLayerAlpha.bars;
+        const aWave = vizLayerAlpha.wave;
+        const drawBars = aBars > 0.001 && !!bandRanges;
+        const drawWave = aWave > 0.001;
 
         // ambil data audio bila aktif
         let hasAudio = false;
         if (playing && analyser) {
             try {
                 analyser.getByteFrequencyData(freqData);
-                if (drawWave) analyser.getByteTimeDomainData(timeData);   // HANYA saat mode wave/both
+                if (drawWave) analyser.getByteTimeDomainData(timeData);   // HANYA saat lapisan wave tampak
                 hasAudio = true;
             } catch (e) {
                 hasAudio = false;
@@ -1197,6 +1558,7 @@
 
         // ---- bars + peak-hold (memakai warna hasil blend yang sama) ----
         if (drawBars) {
+            vizCtx.globalAlpha = aBars;   // silang-fade saat mode berganti
             for (let i = 0; i < VIZ_BAND_COUNT; i++) {
                 let value = 0;
                 if (hasAudio) {
@@ -1231,10 +1593,12 @@
                 vizCtx.fillRect(x, peakY, barWidth, 2);
                 vizCtx.fillRect(x, centerY + peakH / 2 - 2, barWidth, 2);
             }
+            vizCtx.globalAlpha = 1;
         }
 
         // ---- wave (time-domain: resample 72 titik + kurva midpoint) ----
         if (drawWave) {
+            vizCtx.globalAlpha = aWave;   // silang-fade saat mode berganti
             const waveAmp = h * 0.3;
             if (hasAudio && timeData) {
                 // resample: langkah tetap melintasi seluruh buffer fftSize; tiap
@@ -1281,6 +1645,7 @@
             }
             vizCtx.lineTo(waveX(VIZ_WAVE_POINTS - 1), waveY(VIZ_WAVE_POINTS - 1));
             vizCtx.stroke();
+            vizCtx.globalAlpha = 1;
         }
     }
     drawVisualizer();
@@ -1302,7 +1667,7 @@
         btn.textContent = 'viz: bars';
         btn.addEventListener('click', () => {
             const idx = (VIZ_MODES.indexOf(vizMode) + 1) % VIZ_MODES.length;
-            vizMode = VIZ_MODES[idx];
+            setVizMode(VIZ_MODES[idx]);
             btn.textContent = 'viz: ' + vizMode;
             btn.setAttribute('aria-pressed', vizMode === 'both' ? 'true' : 'false');
         });
@@ -1333,7 +1698,7 @@
     const THEME_KEY_MODE = 'user-theme-mode';
     const THEME_KEY_COLOR = 'user-theme-color';
     const THEME_MODES = ['light', 'dark', 'oled'];
-    const THEME_COLORS = ['blue', 'green', 'teal', 'orange', 'red', 'pink', 'violet', 'yellow', 'lime', 'cyan', 'indigo', 'magenta', 'brown', 'olive', 'slate', 'mono'];
+    const THEME_COLORS = ['blue', 'green', 'teal', 'orange', 'red', 'pink', 'violet', 'yellow', 'lime', 'cyan', 'indigo', 'magenta', 'brown', 'olive', 'slate', 'mono', 'custom'];
     const themeButtons = document.querySelectorAll('.theme-btn');
     const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     /* ---- SISTEM BLEND WARNA SELURUH-UI (efek "timpa") ----
@@ -1914,12 +2279,14 @@
         const songNameClean = filename.replace(/\.[^/.]+$/, '');
         let artist = 'unknown artist';
         let title = songNameClean;
+        let cover = '';                 // bagian ketiga: artis yang meng-cover (opsional)
         if (songNameClean.includes(' - ')) {
             const parts = songNameClean.split(' - ');
-            artist = parts[0].trim();
+            artist = parts[0].trim();   // pembuat (artis asli)
             title = parts[1].trim();
+            if (parts.length > 2) cover = parts.slice(2).join(' - ').trim();
         }
-        return { title, artist };
+        return { title, artist, cover };
     }
 
     function escapeHtml(str) {
@@ -2220,6 +2587,7 @@
         playlistToolbar.classList.toggle('hidden', tab !== 'playlist');
         libraryToolbar.classList.toggle('hidden', tab !== 'library');
         settingsPanel.classList.toggle('hidden', tab !== 'settings');
+        document.getElementById('lyrics-panel').classList.toggle('hidden', tab !== 'lyrics');
     }
 
     playlistTabs.forEach(tab => {
@@ -2456,6 +2824,850 @@
         }
         pendingSeekSec = saved.t > 0 ? saved.t : null;
     }
+
+    // ==================== MODUL LIRIK (LRCLIB) ====================
+    // Pengambil lirik dari https://lrclib.net (API publik, tanpa key, CORS
+    // terbuka). Modul mandiri: HANYA menambah listener baru pada audioPlayer,
+    // tidak mengubah listener/logika yang sudah ada. Konten lirik adalah data
+    // pihak ketiga -> SELALU textContent, tidak pernah innerHTML.
+    const LYRICS_API = 'https://lrclib.net/api';
+    const LRC_CACHE_PREFIX = 'hantavirus-lrc2:';   // v11: naik versi; cache v10 banyak hasil otomatis tanpa pilihan
+    const LRC_OFFSET_KEY = 'hantavirus-lrc-offset';
+    const LYRICS_MAX_CHOICES = 3;   // jumlah kandidat biasa maksimum; versi romanized dapat slot ke-4 tambahan
+    const LYRICS = {
+        reqId: 0, lastSrc: null, lines: null, plain: null,
+        activeIdx: -1, offset: 0, userScrollUntil: 0,
+        appliedKey: null,   // kunci teks yang sedang tampil (penanda "current")
+        flashTimer: null, FLASH_MS: 2600   // durasi pesan umpan balik (ms)
+    };
+    try { LYRICS.offset = parseFloat(localStorage.getItem(LRC_OFFSET_KEY)) || 0; } catch (e) { /* ignore */ }
+
+    /* ---- saklar tab lirik (default MATI) ----
+       Dikendalikan dari panel settings. Default OFF -> tombol tab
+       "lyrics" disembunyikan (kelas .hidden dipasang langsung di HTML
+       agar tidak berkedip saat muat ulang) dan tidak ada permintaan ke
+       lrclib sama sekali (listener fetch di bawah digerbangi lyricsTabOn).
+       Pilihan pengguna disimpan di localStorage. */
+    const LYRICS_TAB_KEY = 'hantavirus-lyrics-tab';
+    let lyricsTabOn = false;
+    try { lyricsTabOn = localStorage.getItem(LYRICS_TAB_KEY) === 'on'; } catch (e) { /* ignore */ }
+    const lyricsTabBtn = document.querySelector('.playlist-tab[data-tab="lyrics"]');
+    const lyricsToggleBtn = document.getElementById('lyrics-toggle');
+
+    function applyLyricsTab(on, animate) {
+        lyricsTabOn = on;
+        try { localStorage.setItem(LYRICS_TAB_KEY, on ? 'on' : 'off'); } catch (e) { /* ignore */ }
+        if (on) lyricsTabShow(animate); else lyricsTabHide(animate);
+        if (lyricsToggleBtn) lyricsToggleBtn.setAttribute('aria-checked', on ? 'true' : 'false');
+        if (!on) {
+            // defensif: bila tab lyrics sedang terbuka saat dimatikan, pulangkan ke playlist
+            if (activeTab === 'lyrics') switchTab('playlist');
+            // bersihkan tampilan agar tidak membawa keadaan basi saat dinyalakan lagi
+            LYRICS.lines = null; LYRICS.plain = null; LYRICS.activeIdx = -1; LYRICS.appliedKey = null;
+            const wrap = document.getElementById('lyrics-lines');
+            const statusEl = document.getElementById('lyrics-status');
+            const choicesEl = document.getElementById('lyrics-choices');
+            if (wrap) wrap.textContent = '';
+            if (choicesEl) { choicesEl.textContent = ''; choicesEl.classList.add('hidden'); }
+            if (statusEl) { statusEl.textContent = ''; statusEl.classList.add('hidden'); }
+        } else if (audioPlayer.currentSrc || audioPlayer.src) {
+            // dinyalakan kembali di tengah lagu: muat lirik untuk lagu terkini
+            LYRICS.lastSrc = null;
+            if (audioPlayer.readyState >= 1) lyricsLoad();
+        }
+    }
+
+    /* ---- animasi tombol tab lyrics ----
+       Durasi kelas = 300 ms; timer pembersihan beri buffer supaya animasi
+       selesai lebih dulu. Toggle cepat beruntun: timer lama dibatalkan dan
+       kelas animasi dilepas sebelum memasang yang baru (reflow paksa
+       void offsetWidth memutar ulang keyframe dari awal, tanpa sela paint).
+       animate=false dipakai saat init (pemuatan halaman): tanpa animasi.
+       prefers-reduced-motion sudah ditangani aturan global (durasi 0.01 ms)
+       sehingga animasi selesai seketika dan hanya pembersihan kelas yang
+       berjalan lewat timer. */
+    const LYRICS_TAB_ANIM_MS = 300;
+    let lyricsTabAnimTimer = 0;
+
+    function lyricsTabStopAnim() {
+        if (lyricsTabAnimTimer) { clearTimeout(lyricsTabAnimTimer); lyricsTabAnimTimer = 0; }
+        if (lyricsTabBtn) lyricsTabBtn.classList.remove('tab-reveal', 'tab-conceal');
+    }
+    function lyricsTabShow(animate) {
+        if (!lyricsTabBtn) return;
+        lyricsTabStopAnim();
+        lyricsTabBtn.classList.remove('hidden');
+        if (!animate) return;
+        void lyricsTabBtn.offsetWidth;   // reflow: keyframe diputar dari frame 0
+        lyricsTabBtn.classList.add('tab-reveal');
+        lyricsTabAnimTimer = setTimeout(function () {
+            lyricsTabBtn.classList.remove('tab-reveal');
+            lyricsTabAnimTimer = 0;
+        }, LYRICS_TAB_ANIM_MS + 60);
+    }
+    function lyricsTabHide(animate) {
+        if (!lyricsTabBtn) return;
+        if (!animate) { lyricsTabStopAnim(); lyricsTabBtn.classList.add('hidden'); return; }
+        lyricsTabStopAnim();
+        void lyricsTabBtn.offsetWidth;
+        lyricsTabBtn.classList.add('tab-conceal');
+        lyricsTabAnimTimer = setTimeout(function () {
+            lyricsTabBtn.classList.remove('tab-conceal');
+            lyricsTabBtn.classList.add('hidden');
+            lyricsTabAnimTimer = 0;
+        }, LYRICS_TAB_ANIM_MS + 60);
+    }
+
+    if (lyricsToggleBtn) {
+        lyricsToggleBtn.addEventListener('click', function () { applyLyricsTab(!lyricsTabOn, true); });
+    }
+    applyLyricsTab(lyricsTabOn, false);
+
+    function lrcClean(s) {
+        return String(s || '')
+            .replace(/[([]\s*(official\s+)?(music\s+)?(video|lyrics?|audio|mv|visualizer)\s*[)\]]/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function lrcParse(synced) {
+        if (!synced || typeof synced !== 'string') return null;
+        const out = [];
+        synced.split(/\r?\n/).forEach(function (line) {
+            const tags = line.match(/\[\d{1,2}:\d{1,2}(?:[.:]\d{1,3})?\]/g);
+            if (!tags) return;
+            const text = line.replace(/\[[^\]]*\]/g, '').replace(/<[^>]*>/g, '').trim();
+            tags.forEach(function (tag) {
+                const m = tag.match(/\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/);
+                if (!m) return;
+                const frac = m[3] ? parseFloat('0.' + m[3]) : 0;
+                out.push({ t: parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + frac, text: text });
+            });
+        });
+        out.sort(function (a, b) { return a.t - b.t; });
+        return out.length ? out : null;
+    }
+
+    function lrcInfo() {
+        let filename = '';
+        try {
+            const u = new URL(audioPlayer.currentSrc || audioPlayer.src || '', location.href);
+            filename = decodeURIComponent(u.pathname.split('/').pop() || '');
+        } catch (e) { return null; }
+        if (!filename) return null;
+        const d = parseSongData(filename);
+        const artist = (d.artist && d.artist !== 'unknown artist') ? lrcClean(d.artist) : '';
+        const title = lrcClean(d.title);
+        const cover = d.cover ? lrcClean(d.cover) : '';   // hanya untuk tampilan meta
+        const duration = isFinite(audioPlayer.duration) ? Math.round(audioPlayer.duration) : null;
+        return (title && duration != null) ? { artist: artist, title: title, cover: cover, duration: duration } : null;
+    }
+
+    function lrcCacheKey(info) {
+        return LRC_CACHE_PREFIX + (info.artist || '-') + '|' + info.title + '|' + info.duration;
+    }
+
+    function lrcCacheGet(key) {
+        try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : null; }
+        catch (e) { return null; }
+    }
+
+    function lrcCacheSet(key, data) {
+        try {
+            localStorage.setItem(key, JSON.stringify(data));
+            const keys = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.indexOf(LRC_CACHE_PREFIX) === 0) keys.push(k);
+            }
+            if (keys.length > 250) keys.forEach(function (k) { localStorage.removeItem(k); });
+        } catch (e) { /* quota: abaikan */ }
+    }
+
+    function lrcFetchJson(url) {
+        const ctl = new AbortController();
+        const timer = setTimeout(function () { ctl.abort(); }, 8000);
+        return fetch(url, { signal: ctl.signal })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .catch(function () { return null; })
+            .finally(function () { clearTimeout(timer); });
+    }
+
+    function lrcParams(obj) {
+        return Object.keys(obj)
+            .filter(function (k) { return obj[k] !== null && obj[k] !== undefined && obj[k] !== ''; })
+            .map(function (k) { return k + '=' + encodeURIComponent(obj[k]); })
+            .join('&');
+    }
+
+    function lrcPick(list, duration) {
+        if (!Array.isArray(list) || !list.length) return null;
+        let pool = list.filter(function (r) { return r && r.syncedLyrics; });
+        if (!pool.length) pool = list.filter(function (r) { return r && r.plainLyrics; });
+        if (!pool.length) return null;
+        pool = pool.slice().sort(function (a, b) {
+            return Math.abs((a.duration || 0) - duration) - Math.abs((b.duration || 0) - duration);
+        });
+        return pool[0];
+    }
+
+    function lrcFmtTime(sec) {
+        const s = Math.max(0, Math.round(sec));
+        return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    // ---------- v11: deteksi versi romanized ----------
+    // lagu berbahasa non-latin (jepang, korea, mandarin, rusia, dsb.) sering
+    // punya entri lirik versi romanized (huruf latin) tersendiri di LRCLIB
+    const lrcNonLatinRe = /[\u0400-\u04ff\u0370-\u03ff\u05d0-\u05ea\u0600-\u06ff\u0900-\u097f\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+    function lrcHasNonLatin(s) {
+        return lrcNonLatinRe.test(String(s || ''));
+    }
+    // entri dianggap romanized bila lagunya non-latin tetapi teks liriknya murni huruf latin
+    function lrcIsRomanizedEntry(songNonLatin, rec) {
+        if (!songNonLatin || !rec) return false;
+        const sample = rec.plainLyrics || String(rec.syncedLyrics || '').replace(/\[[^\]]*\]/g, '');
+        if (!sample) return false;
+        if (lrcHasNonLatin(sample)) return false;   // masih ada aksara non-latin -> bukan romanized
+        return /[A-Za-z]/.test(sample);             // ada huruf latin -> layak disebut romanized
+    }
+
+    // ---------- v13: satu kandidat per isi lirik + umpan balik ----------
+    // LRCLIB sering memuat banyak unggahan untuk lagu yang sama (id dan
+    // pengunggah berbeda) yang teks liriknya PERSIS sama; kalau semuanya
+    // ditawarkan sebagai pilihan, ganti kandidat tidak terlihat mengubah
+    // apa-apa. Versi dianggap sama bila teksnya sama setelah normalisasi
+    // (timestamp dibuang, huruf kecil, tanda baca dan spasi dirapikan).
+    function lrcNormText(s) {
+        return String(s || '').toLowerCase()
+            .replace(/[^0-9a-z\u00c0-\u024f\u0370-\u1fff\u3040-\ud7ff\uf900-\ufaff]+/g, ' ')
+            .trim();
+    }
+    function lrcTextKey(rec) {
+        const text = (rec && rec.plainLyrics) || String((rec && rec.syncedLyrics) || '').replace(/\[[^\]]*\]/g, '');
+        return lrcNormText(text);
+    }
+    function lrcLinesKey(lines) {
+        return lrcNormText((lines || []).map(function (l) { return l.text; }).join(' '));
+    }
+    // dari sekelompok entri ber-teks sama, ambil yang terbaik:
+    // utamakan yang tersinkron, lalu yang durasinya paling dekat dengan lagu
+    function lrcBetterOf(a, b, duration) {
+        const sa = a.syncedLyrics ? 1 : 0, sb = b.syncedLyrics ? 1 : 0;
+        if (sa !== sb) return sa ? a : b;
+        return Math.abs((a.duration || 0) - duration) <= Math.abs((b.duration || 0) - duration) ? a : b;
+    }
+    function lrcUniqueByText(list, duration) {
+        const best = {}, order = [];
+        list.forEach(function (r) {
+            const k = lrcTextKey(r);
+            if (!k) return;   // tanpa teks sama sekali: lewati
+            if (!best[k]) { best[k] = r; order.push(k); return; }
+            best[k] = lrcBetterOf(best[k], r, duration);
+        });
+        return order.map(function (k) { return best[k]; });
+    }
+    // hampir sama juga dirapatkan: beda ketik kecil ("(Se~no!)" vs "(Se no!)")
+    // atau transkripsi yang identik sebagian besar -> satu kandidat saja.
+    // Kemiripan = Jaccard atas bigram kata dari teks ternormalisasi.
+    const LRC_SIM_MERGE = 0.75;
+    function lrcWords(s) {
+        return lrcNormText(s).split(' ').filter(function (w) { return w.length > 0; });
+    }
+    function lrcShingles(words) {
+        const s = new Set();
+        for (let i = 0; i + 1 < words.length; i++) s.add(words[i] + ' ' + words[i + 1]);
+        if (words.length === 1) s.add(words[0]);
+        return s;
+    }
+    function lrcSimShingles(a, b) {
+        if (!a.size || !b.size) return 0;
+        let inter = 0;
+        a.forEach(function (x) { if (b.has(x)) inter++; });
+        return inter / (a.size + b.size - inter);
+    }
+    function lrcMergeSimilar(list, duration) {
+        const items = list.map(function (r) {
+            const text = (r && r.plainLyrics) || String((r && r.syncedLyrics) || '');
+            return { rec: r, sh: lrcShingles(lrcWords(text)) };
+        });
+        const groups = [];
+        items.forEach(function (it) {
+            for (let i = 0; i < groups.length; i++) {
+                if (lrcSimShingles(groups[i].sh, it.sh) >= LRC_SIM_MERGE) {
+                    groups[i].best = lrcBetterOf(groups[i].best, it.rec, duration);
+                    return;
+                }
+            }
+            groups.push({ best: it.rec, sh: it.sh });
+        });
+        return groups.map(function (g) { return g.best; });
+    }
+    // cuplikan isi tiap kandidat (baris pertama yang tak kosong) supaya beda
+    // antar-kandidat terlihat SEBELUM diklik
+    function lrcExcerpt(rec) {
+        const text = (rec && rec.plainLyrics) || String((rec && rec.syncedLyrics) || '').replace(/\[[^\]]*\]/g, '');
+        const first = String(text || '').split(/\r?\n/).map(function (s) { return s.trim(); })
+            .filter(function (s) { return s.length > 0; })[0] || '';
+        return first.length > 26 ? first.slice(0, 26) + '...' : first;
+    }
+    // jumlah baris berisi lirik: pembeda visual antar versi yang awalnya sama
+    // (TV-size vs full, misalnya) sekaligus menandai sisa hasil kemiripan
+    function lrcLineCount(rec) {
+        const text = (rec && rec.plainLyrics) || String((rec && rec.syncedLyrics) || '').replace(/\[[^\]]*\]/g, '');
+        return String(text || '').split(/\r?\n/).filter(function (s) { return s.trim().length > 0; }).length;
+    }
+    // pesan singkat pada baris status lalu disembunyikan lagi otomatis
+    function lrcFlashStatus(msg) {
+        const statusEl = document.getElementById('lyrics-status');
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.classList.remove('hidden');
+        if (LYRICS.flashTimer) clearTimeout(LYRICS.flashTimer);
+        LYRICS.flashTimer = setTimeout(function () {
+            LYRICS.flashTimer = null;
+            const s = document.getElementById('lyrics-status');
+            if (s) s.classList.add('hidden');
+        }, LYRICS.FLASH_MS);
+    }
+
+    // terapkan kandidat pilihan user; disimpan ke cache sebagai hasil final
+    // (picked: true -> tombol "search again" tetap terlihat untuk pilih ulang)
+    function lyricsChoose(rec, which, total) {
+        if (!rec) return;
+        const info = lrcInfo();
+        if (!info) { lyricsApply({ state: 'notfound' }); return; }
+        const data = {
+            state: 'ok',
+            picked: true,
+            instrumental: !!rec.instrumental,
+            lines: lrcParse(rec.syncedLyrics),
+            plain: rec.plainLyrics || null
+        };
+        if (data.instrumental || data.lines || data.plain) {
+            const prevKey = LYRICS.appliedKey;   // teks yang tampil sebelum ganti
+            lrcCacheSet(lrcCacheKey(info), data);
+            lyricsApply(data);
+            // umpan balik eksplisit: versi mana yang dipakai, atau memang teksnya
+            // sama dengan yang tadi sehingga tidak terlihat berubah
+            const newKey = LYRICS.appliedKey;
+            if (prevKey && newKey && prevKey === newKey) {
+                lrcFlashStatus('same lyrics text as before - only timing differs');
+            } else {
+                lrcFlashStatus('lyrics version ' + (which || 1) + '/' + (total || 1) + ' applied');
+            }
+        } else {
+            lyricsApply({ state: 'notfound' });
+        }
+    }
+
+    function lyricsApply(data) {
+        const wrap = document.getElementById('lyrics-lines');
+        const statusEl = document.getElementById('lyrics-status');
+        const retryBtn = document.getElementById('lyrics-retry');
+        const metaEl = document.getElementById('lyrics-meta');
+        const choicesEl = document.getElementById('lyrics-choices');
+        if (!wrap || !statusEl) return;
+        LYRICS.lines = null; LYRICS.plain = null; LYRICS.activeIdx = -1;
+        wrap.textContent = '';
+        if (choicesEl) { choicesEl.textContent = ''; choicesEl.classList.add('hidden'); }
+        const info = lrcInfo();
+        if (metaEl && info) {
+            metaEl.textContent = info.artist ? (info.artist + ' — ' + info.title) : info.title;
+            if (info.cover) metaEl.textContent += ' · cover: ' + info.cover;
+        }
+        // retry terlihat bila gagal, atau bila lirik ini hasil pilihan user (agar bisa pilih ulang)
+        if (retryBtn) retryBtn.classList.toggle('hidden', !((data.state === 'notfound') || (data.picked === true)));
+        if (data.state === 'loading') {
+            statusEl.textContent = 'searching for lyrics...';
+            statusEl.classList.remove('hidden');
+            return;
+        }
+        if (data.state === 'notfound') {
+            statusEl.textContent = 'lyrics not found on lrclib.';
+            statusEl.classList.remove('hidden');
+            if (retryBtn) retryBtn.classList.remove('hidden');
+            return;
+        }
+        if (data.state === 'choices' && choicesEl && Array.isArray(data.choices) && data.choices.length) {
+            statusEl.textContent = 'select lyrics:';
+            statusEl.classList.remove('hidden');
+            const req = LYRICS.reqId;   // klik yang basi (lagu sudah berganti) diabaikan
+            data.choices.forEach(function (rec, i) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'lyrics-choice';
+                let label = (i < 9 ? '0' : '') + (i + 1) + ' · ';
+                const ex = lrcExcerpt(rec);   // cuplikan isi: pembeda utama antar-kandidat
+                if (ex) label += '"' + ex + '" · ';
+                label += ((rec && rec.trackName) || (info ? info.title : ''));
+                if (rec && rec.artistName) label += ' — ' + rec.artistName;
+                if (rec && rec.albumName) label += ' · ' + rec.albumName;
+                if (rec && isFinite(rec.duration)) label += ' · ' + lrcFmtTime(rec.duration);
+                const ln = lrcLineCount(rec);
+                if (ln) label += ' · ' + ln + (ln === 1 ? ' line' : ' lines');
+                if (rec && !rec.syncedLyrics) label += ' · plain';
+                if (rec && rec.romanized) label += ' · romanized';   // penanda versi romanized
+                if (LYRICS.appliedKey && lrcTextKey(rec) === LYRICS.appliedKey) label += ' · current';
+                btn.textContent = label;   // data pihak ketiga: SELALU textContent, bukan innerHTML
+                btn.addEventListener('click', function () {
+                    if (req !== LYRICS.reqId) return;   // kandidat basi: lagu sudah berganti
+                    lyricsChoose(rec, i + 1, data.choices.length);
+                });
+                choicesEl.appendChild(btn);
+            });
+            choicesEl.classList.remove('hidden');
+            return;
+        }
+        if (data.instrumental) {
+            statusEl.textContent = '[instrumental]';
+            statusEl.classList.remove('hidden');
+            LYRICS.appliedKey = null;
+            return;
+        }
+        statusEl.classList.add('hidden');
+        // kunci teks yang sedang tampil: dasar penanda "current" dan pesan
+        // "versi benar-benar berganti" pada pemilihan berikutnya
+        LYRICS.appliedKey = data.lines ? lrcLinesKey(data.lines) : (data.plain ? lrcNormText(data.plain) : null);
+        if (data.lines) {
+            LYRICS.lines = data.lines;
+            data.lines.forEach(function (ln) {
+                const div = document.createElement('div');
+                div.className = 'lyrics-line' + (ln.text ? '' : ' lyric-blank');
+                div.textContent = ln.text || ' ';
+                wrap.appendChild(div);
+            });
+        } else if (data.plain) {
+            LYRICS.plain = data.plain;
+            data.plain.split(/\r?\n/).forEach(function (t) {
+                const div = document.createElement('div');
+                div.className = 'lyrics-line lyric-plain';
+                div.textContent = t || ' ';
+                wrap.appendChild(div);
+            });
+        } else {
+            statusEl.textContent = 'no lyrics available for this song.';
+            statusEl.classList.remove('hidden');
+        }
+    }
+
+    function lyricsLoad() {
+        const info = lrcInfo();
+        if (!info) { lyricsApply({ state: 'notfound' }); return; }
+        const key = lrcCacheKey(info);
+        const cached = lrcCacheGet(key);
+        if (cached && cached.state === 'ok') { lyricsApply(cached); return; }
+        const myReq = ++LYRICS.reqId;
+        lyricsApply({ state: 'loading' });
+        const done = function (hit) {
+            if (myReq !== LYRICS.reqId) return; // respons basi: lagu sudah berganti
+            if (!hit) { lyricsApply({ state: 'notfound' }); return; }
+            const data = {
+                state: 'ok',
+                instrumental: !!hit.instrumental,
+                lines: lrcParse(hit.syncedLyrics),
+                plain: hit.plainLyrics || null
+            };
+            if (data.instrumental || data.lines || data.plain) {
+                lrcCacheSet(key, data);
+                lyricsApply(data);
+            } else {
+                lyricsApply({ state: 'notfound' });
+            }
+        };
+        // saring kandidat yang benar-benar punya lirik; dedupe berdasarkan id
+        const collect = function (res, seen, out) {
+            (Array.isArray(res) ? res : []).forEach(function (r) {
+                if (!r || !(r.syncedLyrics || r.plainLyrics)) return;   // instrumental-only tak ikut
+                if (r.id != null && seen[r.id]) return;
+                if (r.id != null) seen[r.id] = true;
+                out.push(r);
+            });
+        };
+        // lagu non-latin sering punya entri versi romanized di LRCLIB;
+        // tandai kandidatnya supaya versi romanized bisa diberi slot sendiri
+        const songNonLatin = lrcHasNonLatin(info.artist + ' ' + info.title);
+        // putuskan dari daftar kandidat: 1 -> langsung pakai, >=2 -> user memilih.
+        // kandidat biasa maksimum 3 (slot 01-03); satu slot ke-4 ekstra
+        // dijatah untuk versi romanized pertama, tanpa menggeser kandidat biasa
+        const settle = function (list) {
+            if (myReq !== LYRICS.reqId) return;
+            list.forEach(function (r) { r.romanized = lrcIsRomanizedEntry(songNonLatin, r); });
+            // v13: satu kandidat per isi lirik. Unggahan kembar dari LRCLIB
+            // (id beda, teks persis sama ATAU nyaris sama) dirapatkan menjadi
+            // satu kandidat terbaiknya, jadi setiap pilihan BENAR-BENAR beda
+            // isi bila diganti.
+            list = lrcMergeSimilar(lrcUniqueByText(list, info.duration), info.duration);
+            // utamakan yang punya lirik tersinkron (sort stabil: urutan relevansi server dipertahankan)
+            list.sort(function (a, b) { return (b.syncedLyrics ? 1 : 0) - (a.syncedLyrics ? 1 : 0); });
+            const normals = list.filter(function (r) { return !r.romanized; });
+            const roms = list.filter(function (r) { return r.romanized; });
+            let top;
+            if (normals.length) {
+                top = normals.slice(0, LYRICS_MAX_CHOICES);
+                if (roms.length) top.push(roms[0]);   // slot ke-4: versi romanized pertama
+            } else {
+                // tak ada versi asli sama sekali: tawarkan versi romanized saja
+                top = roms.slice(0, LYRICS_MAX_CHOICES);
+            }
+            if (top.length === 1) { done(top[0]); return; }
+            if (!top.length) { lyricsApply({ state: 'notfound' }); return; }
+            lyricsApply({ state: 'choices', choices: top });
+        };
+        // kolam kandidat: pencarian judul + pembuat (nama cover TIDAK ikut),
+        // lalu pencarian judul saja untuk menemukan versi romanized
+        const seen = {}, out = [];
+        let p = Promise.resolve(null);
+        if (info.artist) {
+            p = p.then(function () {
+                return lrcFetchJson(LYRICS_API + '/search?' + lrcParams({ track_name: info.title, artist_name: info.artist }));
+            }).then(function (res) {
+                collect(res, seen, out);
+                // pencarian judul saja: entri romanized sering terdaftar dengan
+                // ejaan artis berbeda (huruf latin) dan hanya ketemu lewat jalur ini
+                return lrcFetchJson(LYRICS_API + '/search?' + lrcParams({ track_name: info.title }));
+            }).then(function (res) {
+                collect(res, seen, out);
+                return out;
+            });
+        } else {
+            p = p.then(function () {
+                return lrcFetchJson(LYRICS_API + '/search?' + lrcParams({ track_name: info.title }));
+            }).then(function (res) {
+                collect(res, seen, out);
+                return out;
+            });
+        }
+        p.then(function (list) {
+            if (myReq !== LYRICS.reqId) return;   // respons basi
+            settle(list || []);
+        }).catch(function () { if (myReq === LYRICS.reqId) lyricsApply({ state: 'notfound' }); });
+    }
+
+    function lyricsSync() {
+        const wrap = document.getElementById('lyrics-lines');
+        if (!wrap || !LYRICS.lines || !LYRICS.lines.length) return;
+        const t = audioPlayer.currentTime + LYRICS.offset;
+        let lo = 0, hi = LYRICS.lines.length - 1, idx = -1;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (LYRICS.lines[mid].t <= t) { idx = mid; lo = mid + 1; } else { hi = mid - 1; }
+        }
+        if (idx === LYRICS.activeIdx) return;
+        LYRICS.activeIdx = idx;
+        const prev = wrap.querySelector('.lyric-active');
+        if (prev) prev.classList.remove('lyric-active');
+        if (idx < 0) return;
+        const el = wrap.children[idx];
+        if (!el) return;
+        el.classList.add('lyric-active');
+        if (Date.now() >= LYRICS.userScrollUntil) {
+            wrap.scrollTo({ top: el.offsetTop - (wrap.clientHeight / 2) + (el.clientHeight / 2), behavior: 'smooth' });
+        }
+    }
+
+    // ---- pemasangan listener BARU (tidak mengubah listener yang sudah ada) ----
+    // lyricsTabOn == false -> tab lirik mati: tidak ada permintaan ke lrclib;
+    // saat dinyalakan lagi, applyLyricsTab() yang memuat lirik lagu terkini.
+    audioPlayer.addEventListener('loadedmetadata', function () {
+        if (!lyricsTabOn) return;
+        const src = audioPlayer.currentSrc || audioPlayer.src;
+        if (src && src !== LYRICS.lastSrc) { LYRICS.lastSrc = src; lyricsLoad(); }
+    });
+    audioPlayer.addEventListener('play', function () {
+        if (!lyricsTabOn) return;
+        const src = audioPlayer.currentSrc || audioPlayer.src;
+        if (src && audioPlayer.readyState >= 1 && src !== LYRICS.lastSrc) { LYRICS.lastSrc = src; lyricsLoad(); }
+    });
+    audioPlayer.addEventListener('emptied', function () {
+        LYRICS.lastSrc = null;
+        lyricsApply({ state: 'loading' });
+    });
+    audioPlayer.addEventListener('timeupdate', lyricsSync);
+    audioPlayer.addEventListener('seeked', lyricsSync);
+
+    (function () {
+        const wrap = document.getElementById('lyrics-lines');
+        const minusBtn = document.getElementById('lyrics-offset-minus');
+        const plusBtn = document.getElementById('lyrics-offset-plus');
+        const valEl = document.getElementById('lyrics-offset-val');
+        const retryBtn = document.getElementById('lyrics-retry');
+        function setOffset(delta) {
+            LYRICS.offset = Math.max(-30, Math.min(30, LYRICS.offset + delta));
+            try { localStorage.setItem(LRC_OFFSET_KEY, String(LYRICS.offset)); } catch (e) { /* ignore */ }
+            if (valEl) valEl.textContent = LYRICS.offset.toFixed(1) + 's';
+            lyricsSync();
+        }
+        if (valEl) valEl.textContent = LYRICS.offset.toFixed(1) + 's';
+        if (minusBtn) minusBtn.addEventListener('click', function () { setOffset(-0.5); });
+        if (plusBtn) plusBtn.addEventListener('click', function () { setOffset(0.5); });
+        if (retryBtn) retryBtn.addEventListener('click', function () {
+            const info = lrcInfo();
+            if (info) {
+                try { localStorage.removeItem(lrcCacheKey(info)); } catch (e) { /* ignore */ }
+            }
+            lyricsLoad();
+        });
+        if (wrap) {
+            ['wheel', 'touchmove'].forEach(function (ev) {
+                wrap.addEventListener(ev, function () { LYRICS.userScrollUntil = Date.now() + 3000; }, { passive: true });
+            });
+            wrap.addEventListener('click', function (e) {
+                if (!LYRICS.lines) return;
+                const el = e.target.closest('.lyrics-line');
+                if (!el || el.classList.contains('lyric-plain') || el.classList.contains('lyric-blank')) return;
+                const i = Array.prototype.indexOf.call(wrap.children, el);
+                if (i < 0 || !LYRICS.lines[i]) return;
+                audioPlayer.currentTime = LYRICS.lines[i].t;
+            });
+        }
+    })();
+    // ================== AKHIR MODUL LIRIK ==================
+    /* =========================================================
+       CUSTOM ACCENT - color wheel [BETA] (v15 - tambahan)
+       Aksen warna bebas dipilih lewat roda warna di settings.
+       Nilainya hidup di <style id="custom-accent-style"> dengan
+       selector [data-accent="custom"] - sehingga mesin tema yang
+       sudah ada (probe, blend 600 ms, denyut klik, observer warna
+       viz, sinkron tombol) bekerja tanpa perubahan: 'custom' adalah
+       nama warna biasa bagi mereka. Klik tombol preset = jalan
+       pulang ke tema bawaan (aturan custom otomatis tak terpakai).
+       ========================================================= */
+    const WHEEL_KEY = 'user-theme-custom';
+    const CUSTOM_TAG_ID = 'custom-accent-style';
+    const WHEEL_SIZE = 320;      // koordinat internal kanvas (atribut 2x ukuran tampil)
+
+    function hslToRgbParts(h, s, l) {
+        const c = (1 - Math.abs(2 * l - 1)) * s;
+        const hp = h / 60;
+        const x = c * (1 - Math.abs(hp % 2 - 1));
+        let r = 0, g = 0, b = 0;
+        if (hp < 1) { r = c; g = x; } else if (hp < 2) { r = x; g = c; }
+        else if (hp < 3) { g = c; b = x; } else if (hp < 4) { g = x; b = c; }
+        else if (hp < 5) { r = x; b = c; } else { r = c; b = x; }
+        const m = l - c / 2;
+        return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+    }
+    function rgbToHslParts(r, g, b) {
+        r /= 255; g /= 255; b /= 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        const l = (mx + mn) / 2;
+        if (mx === mn) return [0, 0, l];
+        const d = mx - mn;
+        const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+        let h;
+        if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+        else if (mx === g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+        return [h * 60, s, l];
+    }
+    function toHex2(n) { const t = n.toString(16); return t.length < 2 ? '0' + t : t; }
+
+    // (h, sat) -> aturan CSS dua varian mode - rumus WAJIB sama dengan script boot FOUC
+    function customRulesFromHS(h, sat) {
+        const s = sat / 100;
+        const light = hslToRgbParts(h, s, 0.42);
+        const dark = hslToRgbParts(h, s, 0.68);
+        const onDark = hslToRgbParts(h, s, 0.08);
+        return '[data-accent="custom"][data-mode="light"]{--accent:#' + toHex2(light[0]) + toHex2(light[1]) + toHex2(light[2])
+            + ';--accent-rgb:' + light.join(',') + ';--on-accent:#fff;--on-accent-rgb:255,255,255}'
+            + '[data-accent="custom"][data-mode="dark"],[data-accent="custom"][data-mode="oled"]{--accent:#' + toHex2(dark[0]) + toHex2(dark[1]) + toHex2(dark[2])
+            + ';--accent-rgb:' + dark.join(',') + ';--on-accent:#' + toHex2(onDark[0]) + toHex2(onDark[1]) + toHex2(onDark[2])
+            + ';--on-accent-rgb:' + onDark.join(',') + '}';
+    }
+
+    let wheelH = 210;        // rona 0-360 (0 = merah di pukul 12, searah jarum jam)
+    let wheelSat = 80;       // saturasi 0-100 (0 = pusat roda / kelabu)
+    let wheelPersist = true; // false hanya selama seretan (menyimpan di titik lepas)
+    function ensureCustomStyle() {
+        let tag = document.getElementById(CUSTOM_TAG_ID);
+        if (!tag) {
+            tag = document.createElement('style');
+            tag.id = CUSTOM_TAG_ID;
+            document.head.appendChild(tag);
+        }
+        return tag;
+    }
+    function rgbToHexFromHS(h, sat) {   // hex pratinjau (L tetap 0.60) = nilai yang disimpan
+        const c = hslToRgbParts(h, sat / 100, 0.6);
+        return '#' + toHex2(c[0]) + toHex2(c[1]) + toHex2(c[2]);
+    }
+    function applyCustomRules() {
+        ensureCustomStyle().textContent = customRulesFromHS(wheelH, wheelSat);
+        if (wheelPersist) {
+            try { localStorage.setItem(WHEEL_KEY, rgbToHexFromHS(wheelH, wheelSat)); } catch (e) { /* ignore */ }
+        }
+    }
+
+    // ---- init state roda: dari storage, atau rona aksen yang sedang aktif ----
+    (function () {
+        let hex = null;
+        try { hex = localStorage.getItem(WHEEL_KEY); } catch (e) { /* ignore */ }
+        if (/^#[0-9a-f]{6}$/i.test(hex || '')) {
+            const rgb = parseHexToken(hex);
+            const hsl = rgbToHslParts(rgb[0], rgb[1], rgb[2]);
+            wheelH = Math.round(hsl[0]) % 360;
+            wheelSat = Math.round(hsl[1] * 100);
+        } else {
+            let acc = parseThemeColor(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+            if (!acc) acc = [88, 166, 255];
+            const hsl = rgbToHslParts(acc[0], acc[1], acc[2]);
+            if (hsl[1] < 0.2) { wheelH = 210; wheelSat = 80; }   // aksen kelabu (mono/slate): mulai dari biru netral
+            else { wheelH = Math.round(hsl[0]) % 360; wheelSat = Math.round(hsl[1] * 100); }
+        }
+    })();
+    applyCustomRules();   // tag selalu siap sebelum interaksi pertama (walau custom belum aktif)
+
+    /* ---- elemen UI ---- */
+    const wheelPanel = document.getElementById('wheel-panel');
+    const wheelCanvas = document.getElementById('wheel-canvas');
+    const wheelHexEl = document.getElementById('wheel-hex');
+    const wheelSwatchEl = document.getElementById('wheel-swatch');
+    const customBtn = document.getElementById('custom-color-btn');
+    let wheelCtx = wheelCanvas ? wheelCanvas.getContext('2d') : null;
+
+    function drawWheel() {
+        if (!wheelCtx) return;
+        const c = wheelCtx, sz = WHEEL_SIZE, cx = sz / 2, cy = sz / 2, r = sz / 2 - 14;
+        c.clearRect(0, 0, sz, sz);
+        for (let a = 0; a < 360; a++) {           // cincin rona: 360 sektor 1 derajat
+            c.beginPath();
+            c.moveTo(cx, cy);
+            c.arc(cx, cy, r, (a - 90) * Math.PI / 180, (a - 89) * Math.PI / 180);
+            c.closePath();
+            c.fillStyle = 'hsl(' + a + ', 100%, 50%)';
+            c.fill();
+        }
+        const g = c.createRadialGradient(cx, cy, 0, cx, cy, r);   // pusat memutih -> saturasi = radius
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        c.fillStyle = g;
+        c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill();
+        // penanda (h, sat): cincin ganda putih+gelap agar terlihat di warna apa pun
+        const ang = (wheelH - 90) * Math.PI / 180;
+        const px = cx + Math.cos(ang) * (wheelSat / 100) * r;
+        const py = cy + Math.sin(ang) * (wheelSat / 100) * r;
+        c.lineWidth = 3; c.strokeStyle = '#fff';
+        c.beginPath(); c.arc(px, py, 8, 0, Math.PI * 2); c.stroke();
+        c.lineWidth = 1.5; c.strokeStyle = '#111';
+        c.beginPath(); c.arc(px, py, 8, 0, Math.PI * 2); c.stroke();
+    }
+    function updateWheelReadout() {
+        const hex = rgbToHexFromHS(wheelH, wheelSat);
+        if (wheelHexEl) wheelHexEl.textContent = hex;
+        if (wheelSwatchEl) wheelSwatchEl.style.backgroundColor = hex;
+        if (wheelCanvas) wheelCanvas.setAttribute('aria-valuetext', 'hue ' + wheelH + ', saturation ' + wheelSat);
+    }
+    function wheelSetHS(h, sat) {
+        wheelH = ((Math.round(h) % 360) + 360) % 360;
+        wheelSat = Math.max(0, Math.min(100, Math.round(sat)));
+        applyCustomRules();
+        updateWheelReadout();
+        drawWheel();
+    }
+
+    /* ---- visualizer ikut berwarna saat roda berubah ----
+       Meniru badan MutationObserver tema: setiap pembaruan aturan,
+       blend viz dimulai ulang dari kondisi terkini menuju tabel custom
+       (600 ms, easeOutCubic) - tanpa menyentuh observer itu sendiri. */
+    function wheelNudgeViz() {
+        const root = document.documentElement;
+        if (root.getAttribute('data-accent') !== 'custom') return;
+        const next = readVizColors(root.getAttribute('data-mode'), 'custom');
+        if (vizReducedMotion.matches) {
+            vizBlendFrom = null; vizBlendTo = null;
+            vizCur = next;
+            vizColorStrings = buildVizColorStrings(next);
+            return;
+        }
+        stepVizBlend(performance.now());
+        vizBlendFrom = { accent: vizCur.accent.slice(), sub: vizCur.sub.slice() };
+        vizBlendTo = next;
+        vizBlendStart = performance.now();
+    }
+
+    /* ---- aktivasi langsung saat interaksi roda ----
+       Tanpa blend 600 ms: seretan roda adalah umpan baliknya sendiri. */
+    function wheelActivateDirect() {
+        const root = document.documentElement;
+        if (root.getAttribute('data-accent') !== 'custom') {
+            root.setAttribute('data-accent', 'custom');   // ganti atribut -> observer viz ikut menyala
+            storeTheme(root.getAttribute('data-mode'), 'custom');
+            syncThemeButtons();
+        }
+    }
+    function wheelBeginLive() {
+        const root = document.documentElement;
+        // batalkan blend UI yang mungkin masih berjalan (pola cabang reduced-motion applyThemeChange)
+        themeBlendFrom = null;
+        themeBlendTo = null;
+        if (themeBlendRaf) { cancelAnimationFrame(themeBlendRaf); themeBlendRaf = 0; }
+        clearBlendColors();
+        root.classList.remove('theme-lerp');
+        root.classList.add('wheel-live');   // seretan = pembaruan instan, bukan transisi 0.35 s
+        wheelPersist = false;
+        wheelActivateDirect();
+    }
+    function wheelEndLive() {
+        wheelPersist = true;
+        document.documentElement.classList.remove('wheel-live');
+        applyCustomRules();   // simpan nilai akhir seretan
+    }
+
+    if (wheelCanvas) {
+        let wheelDragging = false;
+        function wheelPointToHS(e) {
+            const rect = wheelCanvas.getBoundingClientRect();
+            const x = (e.clientX - rect.left) * (WHEEL_SIZE / rect.width) - WHEEL_SIZE / 2;
+            const y = (e.clientY - rect.top) * (WHEEL_SIZE / rect.height) - WHEEL_SIZE / 2;
+            const maxR = WHEEL_SIZE / 2 - 14;
+            const r = Math.min(Math.hypot(x, y), maxR);
+            const h = ((Math.atan2(y, x) * 180 / Math.PI) + 90 + 360) % 360;
+            return [h, (r / maxR) * 100];
+        }
+        wheelCanvas.addEventListener('pointerdown', function (e) {
+            e.preventDefault();
+            try { wheelCanvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer lama */ }
+            wheelDragging = true;
+            wheelBeginLive();
+            const hs = wheelPointToHS(e);
+            wheelSetHS(hs[0], hs[1]);
+            wheelNudgeViz();
+        });
+        wheelCanvas.addEventListener('pointermove', function (e) {
+            if (!wheelDragging) return;
+            const hs = wheelPointToHS(e);
+            wheelSetHS(hs[0], hs[1]);
+            wheelNudgeViz();
+        });
+        ['pointerup', 'pointercancel'].forEach(function (ev) {
+            wheelCanvas.addEventListener(ev, function () { wheelDragging = false; wheelEndLive(); });
+        });
+        wheelCanvas.addEventListener('keydown', function (e) {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            const step = e.shiftKey ? 15 : 5;
+            wheelActivateDirect();   // langkah diskret: biarkan transisi CSS 0.35 s menghaluskan
+            if (e.key === 'ArrowLeft') wheelSetHS(wheelH - step, wheelSat);
+            else if (e.key === 'ArrowRight') wheelSetHS(wheelH + step, wheelSat);
+            else if (e.key === 'ArrowUp') wheelSetHS(wheelH, wheelSat + step);
+            else wheelSetHS(wheelH, wheelSat - step);
+            wheelNudgeViz();
+        });
+    }
+
+    // tombol "color wheel": aktivasi + blend + denyut sudah dikendalikan listener
+    // theme-btn generik (data-set-color="custom"); listener ini hanya membuka/menutup panel roda
+    if (customBtn && wheelPanel) {
+        customBtn.addEventListener('click', function () {
+            wheelPanel.classList.toggle('hidden');
+            drawWheel();
+            updateWheelReadout();
+        });
+    }
+
+    drawWheel();
+    updateWheelReadout();
 
     // init
     fetchMusicFiles();
